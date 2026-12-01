@@ -1,7 +1,11 @@
-﻿using System.Text;
-using System.Windows.Forms;
-using Autodesk.Revit.DB;
+﻿using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.UI;
+using RestSharp;
+using System.Linq;
+using System.Text;
+using System.Windows.Forms;
+
 namespace Revit2025API
 {
     [Autodesk.Revit.Attributes.Transaction(Autodesk.Revit.Attributes.TransactionMode.Manual)]
@@ -11,58 +15,45 @@ namespace Revit2025API
         {
             UIDocument uidoc = commandData.Application.ActiveUIDocument;
             Document doc = uidoc.Document;
-            FilteredElementCollector collector = new FilteredElementCollector(doc);
-            ElementCategoryFilter filter = new ElementCategoryFilter(BuiltInCategory.OST_StructuralFraming);
-
-            IList<Element> wallList = collector.WherePasses(filter).WhereElementIsNotElementType().ToElements();
-
-            StringBuilder sb = new StringBuilder();
-            foreach (Element wall in wallList) //for each wall
-            {
-                sb.AppendLine(wall.Name + "::" + wall.Id);
-                foreach (Parameter para in wall.Parameters) //for each parameter
-                {
-                    sb.Append(this.getParameterInfomation(para, doc, ":")); //print parameter information
-                    sb.AppendLine();
-                }
-                sb.AppendLine();
-            }
-            MessageBox.Show(sb.ToString());
+            Transaction trans = new Transaction(doc);
+            trans.Start("instance binding");
+            //create new parameter file
+            FileStream fileStream = File.Create("D: \\ShareParameter.txt");
+            fileStream.Close();
+            //bind the file to BIM model
+            doc.Application.SharedParametersFilename = "D: \\ShareParameter.txt";
+            DefinitionFile defFile = doc.Application.OpenSharedParameterFile();
+            bool bindResult = SetNewParameterToTypeWall(uidoc.Application, defFile);
+            //call the method to add new parameter
+            if (bindResult == true)
+                MessageBox.Show("Successfully add the new parameter \"Note\"  by instance binding!");
+            trans.Commit();
             return Result.Succeeded;
+
+
+
+
         }
-        private string getParameterInfomation(Parameter para, Document doc, string seperator)
+        public bool SetNewParameterToTypeWall(UIApplication app, DefinitionFile myDefinitionFile)
         {
-            string defName = para.Definition.Name;
-            switch (para.StorageType)
-            {
-                case StorageType.Double: //if the parameter is a double, use AsValueString() to return the value
-                    return defName + seperator + para.AsValueString();
-                case StorageType.ElementId:
-                    //if the parameter is a element id, its IntegerValue would be either a positive integer or -1
-                    //-1 means an invalid element id
-                    ElementId id = para.AsElementId();
-                    if (id.IntegerValue >= 0) //if IntegerValue is not -1, we can get the parameter by Element.Name
-                        return defName + seperator + doc.GetElement(id).Name;
-                    else //if IntegerValue is -1, print -1 because it is an invalid ElementId
-                        return defName + seperator + id.IntegerValue.ToString();
-                //case StorageType.Integer: //if the parameter is an integer, it would be a boolean or an integer
-                //    if (ParameterType.YesNo == para.Definition.ParameterType)//if it is a boolean (0 or 1)
-                //    {
-                //        //we must use true or false to represent the parameter instead of 0 or 1
-                //        if (para.AsInteger() == 0)
-                //            return defName + seperator + "False";
-                //        else //para.AsInteger() == 1
-                //            return defName + seperator + "True";
-                //    }
-                //    else //if it is an integer, just use AsInteger().ToString() to get the string value
-                //    {
-                //        return defName + seperator + para.AsInteger().ToString();
-                //    }
-                case StorageType.String: //if it is a string, we can return it by AsString()
-                    return defName + seperator + para.AsString();
-                default:
-                    return "unknown parameter";
-            }
+
+            // Create a new group in the shared parameters file
+            DefinitionGroups myGroups = myDefinitionFile.Groups;
+            DefinitionGroup myGroup = myGroups.Create("Revit API Course");
+            // Create a type definition
+            ExternalDefinitionCreationOptions option = new ExternalDefinitionCreationOptions("Note", SpecTypeId.String.Text);
+            Definition myDefinition_CompanyName = myGroup.Definitions.Create(option);
+            // Create a category set and insert category of wall to it
+            CategorySet myCategories = app.Application.Create.NewCategorySet();
+            // Use BuiltInCategory to get category of wall
+            Category myCategory = Category.GetCategory(app.ActiveUIDocument.Document, BuiltInCategory.OST_Walls);
+            myCategories.Insert(myCategory);//add wall into the group. Of course, you can add multiple categories
+            InstanceBinding instanceBinding = app.Application.Create.NewInstanceBinding(myCategories);
+            // Get the BingdingMap of current document.
+            BindingMap bindingMap = app.ActiveUIDocument.Document.ParameterBindings;
+            //Bind the definitions to the document
+            bool typeBindOK = bindingMap.Insert(myDefinition_CompanyName, instanceBinding, GroupTypeId.Text);
+            return typeBindOK;
         }
     }
 }
